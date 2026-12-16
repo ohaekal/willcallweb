@@ -44,6 +44,21 @@ input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(10,132,255,.22)}
 .slide{position:relative;height:48px;margin-top:6px;border-radius:24px;background:rgba(10,132,255,.16);border:1px solid rgba(100,176,255,.22);box-sizing:border-box;display:flex;align-items:center;justify-content:center;padding-left:28px;font-weight:600;font-size:13px;color:#9fceff;user-select:none}
 .thumb{position:absolute;left:2px;top:1px;width:44px;height:44px;padding:0;border:0;border-radius:22px;background:#fff;color:#0a5fc0;font-weight:700;cursor:grab;touch-action:none;box-shadow:0 2px 10px rgba(0,0,0,.3)}
 #out{display:block;text-align:center;min-height:44px;margin-top:10px;color:var(--sub);font-size:13px}
+#q{margin:0;min-height:40px;border-radius:12px}
+#q::placeholder{color:var(--sub)}
+#none{text-align:center;padding:18px 0 4px}
+.panel{margin-top:10px;padding:10px 12px 12px;border:1px solid var(--line);border-radius:16px;background:var(--glass)}
+.cap{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;font-weight:600}
+.cap b{color:var(--text)}
+.step{display:flex;align-items:center;gap:6px;margin-top:6px}
+.step span{flex:1;font-weight:600}
+.step b{min-width:34px;text-align:center;font-size:17px;font-variant-numeric:tabular-nums}
+.step button{width:44px;height:44px;border:0;border-radius:22px;background:rgba(10,132,255,.18);color:#7dbcff;font-size:22px;cursor:pointer;transition:transform .25s var(--spring),opacity .2s}
+.step button:last-child{background:var(--blue);color:#fff}
+.step button:active{transform:scale(.9)}
+.step button:disabled{opacity:.4;cursor:default}
+.btn.soft{background:rgba(10,132,255,.18);color:#7dbcff}
+#sumText{margin:0;font:12px/1.55 inherit;white-space:pre-wrap;user-select:text}
 #err{color:#ff8a82;margin-top:10px;font-size:13px}
 .popped{text-align:center;margin:40px 20px}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
@@ -62,7 +77,21 @@ input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(10,132,255,.22)}
   </div>
   <div id="main" hidden>
     <button class="btn" id="pop">Pop out widget</button>
+    <input id="q" type="search" placeholder="Search name or order no." aria-label="Search name or order number" autocomplete="off">
+    <div id="none" class="muted" hidden>No match in today's list.</div>
     <div id="list"></div>
+    <div id="vis" class="panel" hidden>
+      <div class="cap">Visitors today <b id="vTotal"></b></div>
+      <div class="step"><span>Brand Partner</span><button data-k="bp" data-d="-1" aria-label="Remove one Brand Partner">&minus;</button><b id="vBp"></b><button data-k="bp" data-d="1" aria-label="Add one Brand Partner">+</button></div>
+      <div class="step"><span>Ojol / Kurir</span><button data-k="other" data-d="-1" aria-label="Remove one courier">&minus;</button><b id="vOther"></b><button data-k="other" data-d="1" aria-label="Add one courier">+</button></div>
+    </div>
+    <div id="sum" hidden>
+      <button class="btn soft" id="sumBtn">Today's summary</button>
+      <div class="fold" id="sumFold"><div class="clip"><div class="panel">
+        <pre id="sumText"></pre>
+        <button class="btn" id="sumCopy">Copy for WhatsApp</button>
+      </div></div></div>
+    </div>
     <button class="head muted" id="out" style="margin-top:8px">Sign out</button>
   </div>
 </div>
@@ -118,7 +147,7 @@ function view() {
   $('email').value = store.get('email') || '';
 }
 function signOut(msg) {
-  token = ''; data = null; store.set('token', '');
+  token = ''; data = null; store.set('token', ''); $('q').value = ''; $('none').hidden = true; $('sumFold').classList.remove('open');
   $('list').replaceChildren(); cards.clear(); for (const k in sections) delete sections[k]; $('msg').textContent = msg || ''; view();
 }
 function handleError(r) {
@@ -238,14 +267,69 @@ function section(s, i) {
   $('list').append(row, f);
   return sections[s[0]] = { row, count, f, box };
 }
+let visBusy = false;
+function renderExtras() {
+  const v = data.visitor;   // hanya ada untuk SPV/ASST dan kalau Widget.gs sudah versi baru
+  $('vis').hidden = $('sum').hidden = !v;
+  if (!v) return;
+  $('vTotal').textContent = v.visitors; $('vBp').textContent = v.bp; $('vOther').textContent = v.visitors - v.bp;
+  app.querySelectorAll('.step button').forEach(b => {
+    b.disabled = visBusy || (b.dataset.d === '-1' && (b.dataset.k === 'bp' ? v.bp : v.visitors - v.bp) <= 0);
+  });
+}
+async function addVisitor(kind, delta) {
+  if (visBusy || !data || !data.visitor) return;
+  visBusy = true; renderExtras(); $('msg').textContent = 'Saving...';
+  let ok = false;
+  try {
+    const r = await call({ action: 'visitor', token: token, kind: kind, delta: delta });
+    if (!r.ok) { handleError(r); return; }
+    ok = true;
+    if (data) data.visitor = r.visitor;
+    $('msg').textContent = 'Saved';
+    $('sumFold').classList.remove('open');
+  } catch (e) {
+    $('msg').textContent = 'Connection problem. Check the number before tapping again.';
+    setTimeout(refresh, 800);
+  } finally { visBusy = false; if (data) renderExtras(); }
+}
+async function toggleSummary() {
+  const f = $('sumFold');
+  if (f.classList.contains('open')) { f.classList.remove('open'); return; }
+  $('sumBtn').textContent = 'Loading...';
+  try {
+    const r = await call({ action: 'summary', token: token });
+    if (!r.ok) { handleError(r); return; }
+    $('sumText').textContent = r.text; f.classList.add('open');
+    setTimeout(() => $('sumCopy').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 450);
+  } catch (e) { $('msg').textContent = 'Connection problem. Please try again.'; }
+  finally { $('sumBtn').textContent = "Today's summary"; }
+}
+async function copySummary() {
+  const doc = app.ownerDocument, text = $('sumText').textContent;   // ikut jendela melayang kalau sedang pop out
+  let ok = true;
+  try { await doc.defaultView.navigator.clipboard.writeText(text); }
+  catch (e) {
+    const t = doc.createElement('textarea'); t.value = text; doc.body.append(t); t.select();
+    ok = doc.execCommand('copy'); t.remove();
+  }
+  $('sumCopy').textContent = ok ? 'Copied' : 'Could not copy';
+  setTimeout(() => { $('sumCopy').textContent = 'Copy for WhatsApp'; }, 1800);
+}
 function render() {
   if (dragging || !data) return;
+  renderExtras();
   const elapsed = Math.floor((Date.now() - fetchedAt) / 60000);
+  const q = $('q').value.trim().toLowerCase();
+  const hit = g => !q || [g.key].concat(g.orders.map(o => o.no)).some(t => String(t).toLowerCase().includes(q));
+  $('none').hidden = !q || data.groups.some(g => STATUSES.some(s => s[0] === g.status) && hit(g));
   const keys = new Set(data.groups.map(g => g.key));
   for (const k of cards.keys()) if (!keys.has(k)) cards.delete(k);
   STATUSES.forEach((s, i) => {
-    const sec = section(s, i), open = !!openStatus[s[0]];
-    const items = data.groups.filter(g => g.status === s[0]).sort((a, b) => a.submittedMs - b.submittedMs);
+    const sec = section(s, i);
+    const items = data.groups.filter(g => g.status === s[0] && hit(g)).sort((a, b) => a.submittedMs - b.submittedMs);
+    const open = q ? items.length > 0 : !!openStatus[s[0]];   // saat mencari, bagian yang ada hasilnya terbuka sementara
+    sec.row.hidden = sec.f.hidden = !!q && !items.length;
     sec.count.textContent = items.length;
     sec.row.classList.toggle('open', open); sec.f.classList.toggle('open', open);
     sec.row.setAttribute('aria-expanded', open);
@@ -272,6 +356,10 @@ $('go').onclick = async () => {
   } catch (e) { $('err').textContent = 'No answer. Check your connection and try again.'; }
 };
 $('out').onclick = () => signOut();
+$('q').oninput = () => render();
+app.querySelectorAll('.step button').forEach(b => { b.onclick = () => addVisitor(b.dataset.k, Number(b.dataset.d)); });
+$('sumBtn').onclick = toggleSummary;
+$('sumCopy').onclick = copySummary;
 $('pop').onclick = async () => {
   enableAlerts();
   if (!window.documentPictureInPicture) { $('msg').textContent = 'Pop out needs a recent desktop Chrome or Edge.'; return; }
