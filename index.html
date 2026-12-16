@@ -62,6 +62,42 @@ input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(10,132,255,.22)}
 #err{color:#ff8a82;margin-top:10px;font-size:13px}
 .popped{text-align:center;margin:40px 20px}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
+/* compact */
+:root{--h:36px}
+body{font-size:12.5px}
+#app{max-width:300px;padding:10px 10px 8px}
+.logo{width:48px;margin:0 0 4px 1px}
+.title{font-size:16px}
+#web{font-size:11.5px}
+.muted{font-size:10.5px;line-height:1.35}
+#msg{margin:1px 1px 7px;min-height:14px}
+.btn{min-height:34px;margin-top:6px;padding:6px;border-radius:10px;font-size:12.5px}
+#pop{margin:0 0 7px}
+#q{min-height:32px;padding:6px 10px;border-radius:10px;font-size:12.5px}
+.status{margin-top:5px;padding:0 10px;gap:8px;border-radius:11px}
+.status b{font-size:14px}
+.dot{width:7px;height:7px}
+.chev{width:5px;height:5px}
+.scroll{max-height:156px;padding-top:5px}
+.scroll.tall{max-height:290px}
+.card{border-radius:10px;padding:0 9px;margin-bottom:4px}
+.card .head{min-height:40px;padding:5px 1px;gap:8px}
+.card .head strong{margin-bottom:0}
+.body{padding:6px 1px 8px;gap:4px}
+.slide{height:36px;margin-top:4px;border-radius:18px;font-size:11.5px}
+.thumb{width:32px;height:32px;border-radius:16px}
+.panel{margin-top:6px;padding:6px 8px 7px;border-radius:11px}
+.cap{font-size:10.5px}
+.step{gap:4px;margin-top:4px}
+.step span{font-size:12px}
+.step b{min-width:24px;font-size:13px}
+.step button{width:28px;height:28px;border-radius:14px;font-size:17px;line-height:1;padding:0}
+#out{min-height:28px;margin-top:4px;font-size:11px}
+#sumText{font-size:11px}
+#vis{padding-top:0;padding-bottom:0}
+.cap{align-items:center;justify-content:flex-start;gap:8px;width:100%;min-height:34px;padding:0 2px;border:0;background:none;font:inherit;font-size:11.5px;font-weight:600;text-align:left;cursor:pointer}
+.cap b{margin-left:auto}
+#vFold .step:last-child{padding-bottom:7px}
 </style>
 </head>
 <body>
@@ -81,9 +117,11 @@ input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(10,132,255,.22)}
     <div id="none" class="muted" hidden>No match in today's list.</div>
     <div id="list"></div>
     <div id="vis" class="panel" hidden>
-      <div class="cap">Visitors today <b id="vTotal"></b></div>
+      <button class="cap" id="vHead" type="button"><span>Visitors today</span><b id="vTotal"></b><span class="chev"></span></button>
+      <div class="fold" id="vFold"><div class="clip">
       <div class="step"><span>Brand Partner</span><button data-k="bp" data-d="-1" aria-label="Remove one Brand Partner">&minus;</button><b id="vBp"></b><button data-k="bp" data-d="1" aria-label="Add one Brand Partner">+</button></div>
       <div class="step"><span>Ojol / Kurir</span><button data-k="other" data-d="-1" aria-label="Remove one courier">&minus;</button><b id="vOther"></b><button data-k="other" data-d="1" aria-label="Add one courier">+</button></div>
+      </div></div>
     </div>
     <div id="sum" hidden>
       <button class="btn soft" id="sumBtn">Today's summary</button>
@@ -191,12 +229,12 @@ function slider(key) {
   t.onpointerdown = e => { dragging = true; start = e.clientX; t.setPointerCapture(e.pointerId); };
   t.onpointermove = e => {
     if (!dragging) return;
-    x = Math.max(0, Math.min(box.clientWidth - 48, e.clientX - start));
+    x = Math.max(0, Math.min(box.clientWidth - box.clientHeight, e.clientX - start));
     t.style.left = (2 + x) + 'px';
   };
   t.onpointerup = () => {
     dragging = false;
-    if (x >= (box.clientWidth - 48) * 0.95) pending[key] = Date.now() + 5000;
+    if (x >= (box.clientWidth - box.clientHeight) * 0.95) pending[key] = Date.now() + 5000;
     x = 0; t.style.left = ''; render();
   };
   t.onpointercancel = () => { dragging = false; x = 0; t.style.left = ''; render(); };
@@ -267,11 +305,13 @@ function section(s, i) {
   $('list').append(row, f);
   return sections[s[0]] = { row, count, f, box };
 }
-let visBusy = false;
+let visBusy = false, visOpen = !!store.get('visOpen');   // hanya berubah kalau user klik judulnya
 function renderExtras() {
   const v = data.visitor;   // hanya ada untuk SPV/ASST dan kalau Widget.gs sudah versi baru
   $('vis').hidden = $('sum').hidden = !v;
   if (!v) return;
+  $('vHead').classList.toggle('open', visOpen); $('vFold').classList.toggle('open', visOpen);
+  $('vHead').setAttribute('aria-expanded', visOpen);
   $('vTotal').textContent = v.visitors; $('vBp').textContent = v.bp; $('vOther').textContent = v.visitors - v.bp;
   app.querySelectorAll('.step button').forEach(b => {
     b.disabled = visBusy || (b.dataset.d === '-1' && (b.dataset.k === 'bp' ? v.bp : v.visitors - v.bp) <= 0);
@@ -358,12 +398,13 @@ $('go').onclick = async () => {
 $('out').onclick = () => signOut();
 $('q').oninput = () => render();
 app.querySelectorAll('.step button').forEach(b => { b.onclick = () => addVisitor(b.dataset.k, Number(b.dataset.d)); });
+$('vHead').onclick = () => { visOpen = !visOpen; store.set('visOpen', visOpen); renderExtras(); };
 $('sumBtn').onclick = toggleSummary;
 $('sumCopy').onclick = copySummary;
 $('pop').onclick = async () => {
   enableAlerts();
   if (!window.documentPictureInPicture) { $('msg').textContent = 'Pop out needs a recent desktop Chrome or Edge.'; return; }
-  pip = await documentPictureInPicture.requestWindow({ width: 360, height: 560 });
+  pip = await documentPictureInPicture.requestWindow({ width: 300, height: 470 });
   document.querySelectorAll('style').forEach(s => pip.document.head.append(s.cloneNode(true)));
   pip.document.body.append(app);
   $('pop').hidden = true;
